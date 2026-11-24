@@ -9,13 +9,16 @@ use Platform\UserConnectors\Models\UserConnectorConnection;
 use Platform\UserConnectors\Services\Plaud\PlaudApiService;
 
 /**
- * Plaud-Sync: zieht neue Aufnahmen jeder Plaud-Connection in die Inbox.
+ * Plaud-Sync: zieht neue Aufnahmen jeder Plaud-Connection über whisper in den Eingang.
  *
  * Pro Connection: refresh_token → Access-Token (neu persistieren), Files der
- * letzten N Tage listen, je File Transkript + Summary holen und über das
- * gehärtete inbox.plaud.sync-Tool importieren. Dedup (file_id) überspringt
- * bereits Importiertes → idempotent, kein Cursor nötig. Downstream greift die
- * CorrelateRecordingAutomation (Transkript→Termin).
+ * letzten N Tage listen; schon in whisper vorhandene Files werden übersprungen,
+ * BEVOR Plaud nach Details gefragt wird. Je neuem File: getFile (frischer
+ * presigned_url — läuft nach ~5 Minuten ab, darum direkt weiter) + Summary und
+ * über whisper.plaud.sync importieren. Audio ist die Grundlage: whisper lädt es
+ * sofort und transkribiert selbst; Plauds Transkript ist nur die Notlösung, falls
+ * das Audio nicht ladbar ist. Idempotent, kein Cursor nötig. Downstream greift
+ * die CorrelateRecordingAutomation (Transkript→Termin).
  *
  * Seed: der refresh_token kommt aus der UI (einmal `plaud login`, Token einfügen);
  * hier wird er nur genutzt + refresht. Public client (kein Secret).
@@ -98,6 +101,8 @@ class PlaudSync extends Command
 
         $files = $plaud->listFiles($access, $from, $to);
         $imported = 0;
+        $teamId = (int) ($user->currentTeam?->id ?? 0);
+        $recordingClass = '\\Platform\\Whisper\\Models\\WhisperRecording';
 
         foreach ($files as $file) {
             $fileId = (string) ($file['id'] ?? '');
@@ -105,10 +110,19 @@ class PlaudSync extends Command
                 continue;
             }
 
+            // Schon in whisper? Dann Plaud gar nicht erst nach Details fragen.
+            if ($teamId > 0 && method_exists($recordingClass, 'findBySource')
+                && $recordingClass::findBySource($teamId, 'plaud', $fileId)) {
+                $skipped++;
+                continue;
+            }
+
             $full = $plaud->getFile($access, $fileId);
+            $audioUrl = (string) ($full['presigned_url'] ?? '');
+            // Plauds Transkript nur als Notlösung, falls whisper das Audio nicht laden kann.
             $segments = $plaud->transcript($access, $full);
-            if (empty($segments)) {
-                continue; // ohne Transkript kein sinnvoller Import
+            if ($audioUrl === '' && empty($segments)) {
+                continue; // weder Audio noch Transkript — nichts zu importieren
             }
 
             // Plauds EIGENE Zusammenfassung (Markdown) mitnehmen — landet als
@@ -119,6 +133,7 @@ class PlaudSync extends Command
             $result = $tool->execute([
                 'file_id'      => $fileId,
                 'title'        => (string) ($file['name'] ?? $full['name'] ?? 'Plaud-Aufnahme'),
+                'audio_url'    => $audioUrl,
                 'segments'     => $segments,
                 'note_content' => $note,
                 'metadata'     => [
@@ -130,6 +145,10 @@ class PlaudSync extends Command
             ], $context);
 
             $data = is_array($result->data ?? null) ? $result->data : [];
+            if (! ($result->success ?? true)) {
+                $this->warn("Connection #{$conn->id}, File {$fileId}: " . ($result->error ?? 'Import fehlgeschlagen'));
+                continue;
+            }
             if (! empty($data['duplicate'])) {
                 $skipped++;
             } else {

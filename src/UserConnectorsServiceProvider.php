@@ -121,9 +121,10 @@ class UserConnectorsServiceProvider extends ServiceProvider
                 $schedule->command('user-connectors:backfill-meeting-ical')
                     ->everyFifteenMinutes()
                     ->withoutOverlapping();
-                // Plaud: neue Aufnahmen stündlich in die Inbox ziehen (dedup-idempotent).
+                // Plaud: neue Aufnahmen alle 15 Minuten über whisper in den Eingang
+                // ziehen (dedup-idempotent, Bekanntes kostet nur den Listen-Call).
                 $schedule->command('user-connectors:plaud-sync')
-                    ->hourly()
+                    ->everyFifteenMinutes()
                     ->withoutOverlapping();
             });
         }
