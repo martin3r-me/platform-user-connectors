@@ -47,7 +47,7 @@ class UserConnectorsServiceProvider extends ServiceProvider
             PlatformCore::registerModule([
                 'key' => 'user-connectors',
                 'title' => 'User Connectors',
-                'group' => 'admin',
+                'group' => 'tools',
                 'routing' => config('user-connectors.routing'),
                 'guard' => config('user-connectors.guard'),
                 'navigation' => config('user-connectors.navigation'),
