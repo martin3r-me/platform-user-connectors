@@ -248,6 +248,7 @@ class UserConnectorsServiceProvider extends ServiceProvider
             $registry->register(new \Platform\UserConnectors\Tools\ListPhoneNumbersTool());
             $registry->register(new \Platform\UserConnectors\Tools\ListDevicesTool());
             $registry->register(new \Platform\UserConnectors\Tools\SyncProfileTool());
+            $registry->register(new \Platform\UserConnectors\Tools\PlaudSyncTool());
         } catch (\Throwable $e) {
             \Log::warning('UserConnectors: Phone/Devices Tool-Registrierung fehlgeschlagen', ['error' => $e->getMessage()]);
         }
